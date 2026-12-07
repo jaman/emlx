@@ -262,171 +262,178 @@ defmodule EMLX do
   end
 
   ## Creation / conversion
-  defdevice eye(m, n, type, device)
-  defdevice from_blob(blob, shape, type, device)
-  defdevice scalar_tensor(scalar, type, device)
-  defdevice ones(shape, type, device)
-  defdevice full(value, shape, type, device)
-  defdevice arange(start, stop, step, integer?, device)
+  defdevice(eye(m, n, type, device))
+  defdevice(from_blob(blob, shape, type, device))
+  defdevice(from_file(path, offset, size, shape, type, device))
+  defdevice(scalar_tensor(scalar, type, device))
+  defdevice(ones(shape, type, device))
+  defdevice(full(value, shape, type, device))
+  defdevice(arange(start, stop, step, integer?, device))
 
   ## Manipulation
-  deftensor reshape(tensor, shape)
-  deftensor broadcast_to(tensor, shape)
-  deftensor copy(tensor)
-  deftensor astype(tensor, type)
-  deftensor as_strided(tensor, shape, strides, offset)
-  deftensor view(tensor, type)
+  deftensor(reshape(tensor, shape))
+  deftensor(broadcast_to(tensor, shape))
+  deftensor(copy(tensor))
+  deftensor(astype(tensor, type))
+  deftensor(as_strided(tensor, shape, strides, offset))
+  deftensor(view(tensor, type))
 
   ## Binary ops
-  deftensor add(tensorA, tensorB)
-  deftensor subtract(tensorA, tensorB)
-  deftensor multiply(tensorA, tensorB)
-  deftensor pow(tensorA, tensorB)
-  deftensor remainder(tensorA, tensorB)
-  deftensor divide(tensorA, tensorB)
-  deftensor atan2(tensorA, tensorB)
-  deftensor bitwise_and(tensorA, tensorB)
-  deftensor bitwise_or(tensorA, tensorB)
-  deftensor bitwise_xor(tensorA, tensorB)
-  deftensor bitwise_not(tensor)
-  deftensor left_shift(tensorA, tensorB)
-  deftensor right_shift(tensorA, tensorB)
-  deftensor minimum(tensorA, tensorB)
-  deftensor maximum(tensorA, tensorB)
-  deftensor quotient(tensorA, tensorB)
-  deftensor equal(tensorA, tensorB)
-  deftensor not_equal(tensorA, tensorB)
-  deftensor greater(tensorA, tensorB)
-  deftensor less(tensorA, tensorB)
-  deftensor greater_equal(tensorA, tensorB)
-  deftensor less_equal(tensorA, tensorB)
-  deftensor logical_and(tensorA, tensorB)
-  deftensor logical_or(tensorA, tensorB)
-  deftensor logical_xor(tensorA, tensorB)
+  deftensor(add(tensorA, tensorB))
+  deftensor(subtract(tensorA, tensorB))
+  deftensor(multiply(tensorA, tensorB))
+  deftensor(pow(tensorA, tensorB))
+  deftensor(remainder(tensorA, tensorB))
+  deftensor(divide(tensorA, tensorB))
+  deftensor(atan2(tensorA, tensorB))
+  deftensor(bitwise_and(tensorA, tensorB))
+  deftensor(bitwise_or(tensorA, tensorB))
+  deftensor(bitwise_xor(tensorA, tensorB))
+  deftensor(bitwise_not(tensor))
+  deftensor(left_shift(tensorA, tensorB))
+  deftensor(right_shift(tensorA, tensorB))
+  deftensor(minimum(tensorA, tensorB))
+  deftensor(maximum(tensorA, tensorB))
+  deftensor(quotient(tensorA, tensorB))
+  deftensor(equal(tensorA, tensorB))
+  deftensor(not_equal(tensorA, tensorB))
+  deftensor(greater(tensorA, tensorB))
+  deftensor(less(tensorA, tensorB))
+  deftensor(greater_equal(tensorA, tensorB))
+  deftensor(less_equal(tensorA, tensorB))
+  deftensor(logical_and(tensorA, tensorB))
+  deftensor(logical_or(tensorA, tensorB))
+  deftensor(logical_xor(tensorA, tensorB))
 
-  deftensor fft(tensor, n, axis)
-  deftensor ifft(tensor, n, axis)
-  deftensor fft2(tensor, s, axes)
-  deftensor ifft2(tensor, s, axes)
+  deftensor(fft(tensor, n, axis))
+  deftensor(ifft(tensor, n, axis))
+  deftensor(fft2(tensor, s, axes))
+  deftensor(ifft2(tensor, s, axes))
 
-  deftensor allclose(tensorA, tensorB, rtol, atol, equal_nan)
-  deftensor isclose(tensorA, tensorB, rtol, atol, equal_nan)
+  deftensor(allclose(tensorA, tensorB, rtol, atol, equal_nan))
+  deftensor(isclose(tensorA, tensorB, rtol, atol, equal_nan))
 
-  deftensor tensordot(tensorA, tensorB, axesA, axesB)
-  deftensor einsum(tensors, spec_string)
-  deftensor transpose(tensor, axes)
-  deftensor pad(tensor, axes, low_pad_size, high_pad_size, tensor_pad_value)
-  deftensor sort(tensor, axis)
-  deftensor argsort(tensor, axis)
-  deftensor tri_inv(tensor, upper)
+  deftensor(tensordot(tensorA, tensorB, axesA, axesB))
+  deftensor(einsum(tensors, spec_string))
+  deftensor(transpose(tensor, axes))
+  deftensor(pad(tensor, axes, low_pad_size, high_pad_size, tensor_pad_value))
+  deftensor(sort(tensor, axis))
+  deftensor(argsort(tensor, axis))
+  deftensor(tri_inv(tensor, upper))
 
   ## Native linalg ops
-  deftensor linalg_lu(tensor)
-  deftensor linalg_qr(tensor)
-  deftensor linalg_svd(tensor, compute_uv)
-  deftensor linalg_cholesky(tensor, upper)
-  deftensor linalg_eigh(tensor, uplo)
-  deftensor linalg_inv(tensor)
-  deftensor linalg_pinv(tensor)
-  deftensor linalg_solve(tensorA, tensorB)
-  deftensor linalg_solve_triangular(tensorA, tensorB, upper)
+  deftensor(linalg_lu(tensor))
+  deftensor(linalg_qr(tensor))
+  deftensor(linalg_svd(tensor, compute_uv))
+  deftensor(linalg_cholesky(tensor, upper))
+  deftensor(linalg_eigh(tensor, uplo))
+  deftensor(linalg_inv(tensor))
+  deftensor(linalg_pinv(tensor))
+  deftensor(linalg_solve(tensorA, tensorB))
+  deftensor(linalg_solve_triangular(tensorA, tensorB, upper))
 
   ## Native pooling (window scatter) ops
-  deftensor window_scatter_max(
-              tensor_t,
-              tensor_source,
-              tensor_init_value,
-              window,
-              low_pad,
-              high_pad,
-              strides
-            )
+  deftensor(
+    window_scatter_max(
+      tensor_t,
+      tensor_source,
+      tensor_init_value,
+      window,
+      low_pad,
+      high_pad,
+      strides
+    )
+  )
 
-  deftensor window_scatter_min(
-              tensor_t,
-              tensor_source,
-              tensor_init_value,
-              window,
-              low_pad,
-              high_pad,
-              strides
-            )
+  deftensor(
+    window_scatter_min(
+      tensor_t,
+      tensor_source,
+      tensor_init_value,
+      window,
+      low_pad,
+      high_pad,
+      strides
+    )
+  )
 
-  deftensor conv_general(
-              tensor_input,
-              tensor_kernel,
-              strides,
-              padding_low,
-              padding_high,
-              kernel_dilation,
-              input_dilation,
-              feature_group_count
-            )
+  deftensor(
+    conv_general(
+      tensor_input,
+      tensor_kernel,
+      strides,
+      padding_low,
+      padding_high,
+      kernel_dilation,
+      input_dilation,
+      feature_group_count
+    )
+  )
 
   ## Unary ops
-  deftensor abs(tensor)
-  deftensor ceil(tensor)
-  deftensor conjugate(tensor)
-  deftensor floor(tensor)
-  deftensor negate(tensor)
-  deftensor round(tensor)
-  deftensor sign(tensor)
-  deftensor real(tensor)
-  deftensor imag(tensor)
-  deftensor is_nan(tensor)
-  deftensor is_infinity(tensor)
-  deftensor logical_not(tensor)
-  deftensor sigmoid(tensor)
+  deftensor(abs(tensor))
+  deftensor(ceil(tensor))
+  deftensor(conjugate(tensor))
+  deftensor(floor(tensor))
+  deftensor(negate(tensor))
+  deftensor(round(tensor))
+  deftensor(sign(tensor))
+  deftensor(real(tensor))
+  deftensor(imag(tensor))
+  deftensor(is_nan(tensor))
+  deftensor(is_infinity(tensor))
+  deftensor(logical_not(tensor))
+  deftensor(sigmoid(tensor))
 
-  deftensor asin(tensor)
-  deftensor asinh(tensor)
-  deftensor acos(tensor)
-  deftensor acosh(tensor)
-  deftensor atan(tensor)
-  deftensor atanh(tensor)
-  deftensor cos(tensor)
-  deftensor cosh(tensor)
-  deftensor erf(tensor)
-  deftensor erf_inv(tensor)
-  deftensor exp(tensor)
-  deftensor expm1(tensor)
-  deftensor log(tensor)
-  deftensor log1p(tensor)
-  deftensor rsqrt(tensor)
-  deftensor sin(tensor)
-  deftensor sinh(tensor)
-  deftensor sqrt(tensor)
-  deftensor tan(tensor)
-  deftensor tanh(tensor)
+  deftensor(asin(tensor))
+  deftensor(asinh(tensor))
+  deftensor(acos(tensor))
+  deftensor(acosh(tensor))
+  deftensor(atan(tensor))
+  deftensor(atanh(tensor))
+  deftensor(cos(tensor))
+  deftensor(cosh(tensor))
+  deftensor(erf(tensor))
+  deftensor(erf_inv(tensor))
+  deftensor(exp(tensor))
+  deftensor(expm1(tensor))
+  deftensor(log(tensor))
+  deftensor(log1p(tensor))
+  deftensor(rsqrt(tensor))
+  deftensor(sin(tensor))
+  deftensor(sinh(tensor))
+  deftensor(sqrt(tensor))
+  deftensor(tan(tensor))
+  deftensor(tanh(tensor))
 
   ## Aggregation
-  deftensor all(tensor, axes, keep_axes)
-  deftensor any(tensor, axes, keep_axes)
-  deftensor sum(tensor, axes, keep_axes)
-  deftensor product(tensor, axes, keep_axes)
-  deftensor argmax(tensor, keep_axes)
-  deftensor argmax(tensor, axes, keep_axes)
-  deftensor argmin(tensor, keep_axes)
-  deftensor argmin(tensor, axes, keep_axes)
-  deftensor cumulative_sum(tensor, axis, reverse, inclusive)
-  deftensor cumulative_product(tensor, axis, reverse, inclusive)
-  deftensor cumulative_max(tensor, axis, reverse, inclusive)
-  deftensor cumulative_min(tensor, axis, reverse, inclusive)
-  deftensor stack(tensors, axis)
-  deftensor where(tensorPred, tensorTrue, tensorFalse)
-  deftensor concatenate(tensors, axis)
-  deftensor take_along_axis(tensor, tensorIndices, axis)
-  deftensor take(tensor, tensorIndices, axis)
-  deftensor gather(tensor, indices, axes, slice_sizes)
-  deftensor scatter_add(tensor, indices, tensor_updates, axes)
-  deftensor scatter(tensor, indices, tensor_updates, axes)
-  deftensor max(tensor, axes, keep_axes)
-  deftensor min(tensor, axes, keep_axes)
-  deftensor clip(tensor, tensor_min, tensor_max)
+  deftensor(all(tensor, axes, keep_axes))
+  deftensor(any(tensor, axes, keep_axes))
+  deftensor(sum(tensor, axes, keep_axes))
+  deftensor(product(tensor, axes, keep_axes))
+  deftensor(argmax(tensor, keep_axes))
+  deftensor(argmax(tensor, axes, keep_axes))
+  deftensor(argmin(tensor, keep_axes))
+  deftensor(argmin(tensor, axes, keep_axes))
+  deftensor(cumulative_sum(tensor, axis, reverse, inclusive))
+  deftensor(cumulative_product(tensor, axis, reverse, inclusive))
+  deftensor(cumulative_max(tensor, axis, reverse, inclusive))
+  deftensor(cumulative_min(tensor, axis, reverse, inclusive))
+  deftensor(stack(tensors, axis))
+  deftensor(where(tensorPred, tensorTrue, tensorFalse))
+  deftensor(concatenate(tensors, axis))
+  deftensor(take_along_axis(tensor, tensorIndices, axis))
+  deftensor(take(tensor, tensorIndices, axis))
+  deftensor(gather(tensor, indices, axes, slice_sizes))
+  deftensor(scatter_add(tensor, indices, tensor_updates, axes))
+  deftensor(scatter(tensor, indices, tensor_updates, axes))
+  deftensor(max(tensor, axes, keep_axes))
+  deftensor(min(tensor, axes, keep_axes))
+  deftensor(clip(tensor, tensor_min, tensor_max))
 
   ## Dirty non-tensor return values
-  defvalue scalar_type(tensor)
-  defvalue shape(tensor)
+  defvalue(scalar_type(tensor))
+  defvalue(shape(tensor))
 
   ## Quantization operations (for 4-bit model support)
 
@@ -790,6 +797,54 @@ defmodule EMLX do
 
     job_ref =
       EMLX.NIF.fast_layer_norm_no_bias(worker, ref_x, ref_w, eps * 1.0, effective_device)
+      |> unwrap!()
+
+    await_worker(job_ref) |> wrap_tensor(effective_device)
+  end
+
+  @doc """
+  Group normalization of a channels-last tensor, statistics computed by
+  Metal kernels on the GPU.
+
+  - `x`      — `{batch, ..., channels}` float tensor.
+  - `weight` — `{channels}` scale vector (gamma).
+  - `bias`   — `{channels}` bias vector (beta).
+  - `groups` — number of groups; `channels` must be a multiple of it.
+  - `eps`    — added to the variance before the square root.
+
+  The channels form `groups` consecutive groups, each normalized over
+  every position of its batch entry. Statistics are computed in f32 for
+  every input type; the output has the shape and type of `x`.
+
+  Prefer `EMLX.Fast.group_norm/5` inside `defn`.
+  """
+  @mlx_function {:fast_group_norm, 7}
+  def fast_group_norm({dev_x, ref_x}, {dev_w, ref_w}, {dev_b, ref_b}, groups, eps)
+      when is_tensor(dev_x, ref_x) and is_tensor(dev_w, ref_w) and is_tensor(dev_b, ref_b) and
+             is_integer(groups) do
+    device = merge_device(dev_x, merge_device(dev_w, dev_b))
+    {worker, effective_device} = resolve_worker(device)
+
+    job_ref =
+      EMLX.NIF.fast_group_norm(worker, ref_x, ref_w, ref_b, groups, eps * 1.0, effective_device)
+      |> unwrap!()
+
+    await_worker(job_ref) |> wrap_tensor(effective_device)
+  end
+
+  @doc """
+  Nearest-neighbour 2x upsampling of a `{batch, height, width, channels}`
+  tensor in one Metal pass, returning `{batch, 2 * height, 2 * width, channels}`
+  with every input pixel repeated over a 2 x 2 block.
+
+  Prefer `EMLX.Fast.nearest_upsample_2x/1` inside `defn`.
+  """
+  @mlx_function {:fast_nearest_upsample_2x, 3}
+  def fast_nearest_upsample_2x({dev_x, ref_x}) when is_tensor(dev_x, ref_x) do
+    {worker, effective_device} = resolve_worker(dev_x)
+
+    job_ref =
+      EMLX.NIF.fast_nearest_upsample_2x(worker, ref_x, effective_device)
       |> unwrap!()
 
     await_worker(job_ref) |> wrap_tensor(effective_device)
@@ -1589,7 +1644,19 @@ defmodule EMLX do
   defp merge_device(_, :gpu), do: :gpu
   defp merge_device(_, _), do: :cpu
 
-  defvalue deallocate(tensor_ref)
+  @mlx_function {:deallocate, 1}
+  @doc """
+  Frees the array of `tensor_ref`. Returns `:ok`, or `:already_deallocated`
+  when it was freed before, as `Nx.backend_deallocate/1` expects.
+  """
+  def deallocate(tensor_ref) do
+    {[tensor_ref], _device} = prepare_tensors!([tensor_ref])
+
+    case EMLX.NIF.deallocate(tensor_ref) do
+      :already_deallocated -> :already_deallocated
+      result -> unwrap!(result)
+    end
+  end
 
   @doc """
   Evaluates a (possibly lazy) MLX tensor by routing the work through an
@@ -1742,6 +1809,8 @@ defmodule EMLX do
       opts: opts
     } = entry = Enum.at(runtime_calls, callback_index)
 
+    tensor_at = List.to_tuple(tensors)
+
     # Pre-`kind` entries (and any map missing the field) are runtime_calls.
     kind = Map.get(entry, :kind, :runtime_call)
 
@@ -1763,7 +1832,7 @@ defmodule EMLX do
               {args_binaries, positions},
               fn leaf, {[bin | bins_rest], [pos | pos_rest]} ->
                 value =
-                  case {kind, pos && Enum.at(tensors, pos)} do
+                  case {kind, pos && elem(tensor_at, pos)} do
                     {:runtime_call,
                      %Nx.Tensor{
                        data: %EMLX.Backend{quantization_config: %EMLX.Quantization.Config{}}
@@ -1813,10 +1882,10 @@ defmodule EMLX do
     |> unwrap!()
   end
 
-  deftensor slice(tensor, starts, stops, strides)
-  deftensor slice_update(tensor, tensor_updates, starts, stops)
-  deftensor squeeze(tensor, axes)
-  defvalue strides(tensor)
+  deftensor(slice(tensor, starts, stops, strides))
+  deftensor(slice_update(tensor, tensor_updates, starts, stops))
+  deftensor(squeeze(tensor, axes))
+  defvalue(strides(tensor))
 
   @doc """
   Converts an EMLX device ref back to an Nx.Tensor.
@@ -1846,13 +1915,100 @@ defmodule EMLX do
 
   @behaviour Nx.Defn.Compiler
 
-  @valid_compiler_keys [:device, :max_concurrency, :command_queue, :hooks]
+  @valid_compiler_keys [
+    :device,
+    :max_concurrency,
+    :command_queue,
+    :hooks,
+    :batch_keys,
+    :replay,
+    :replay_max_bytes,
+    :donate
+  ]
 
   # Structural program cache for `get_or_compile_program/6`.
   @native_dispatch_cache_table :emlx_native_dispatch_cache
+  @quantized_program_memo_table :emlx_quantized_program_memo
 
   # Expr-id cache in front of `dispatch_key/3`.
   @dispatch_key_by_id_table :emlx_dispatch_key_by_id
+
+  @doc """
+  Returns the recording state of every compiled program called with
+  `replay: true`, as a list of `{stream_index, state}` per program, where
+  `state` is `{:recorded, dispatches, intermediate_bytes}` (the bytes of
+  the buffers the recording keeps and its commands write), `{:refused, reason}` or
+  `{:warming, calls}`. Programs never called with `replay: true` are left out.
+  A call is recorded when its intermediate buffers take at most the
+  compiler option `replay_max_bytes` (or `MLX_X_REPLAY_MAX_MB`, 256 by
+  default); all recordings together keep at most `EMLX_REPLAY_TOTAL_MB`
+  (2048 by default), the least recently replayed dropped first and
+  warming again.
+  """
+  @spec replay_status() :: [[{integer(), tuple()}]]
+  def replay_status do
+    dispatch_cache_table()
+    |> :ets.tab2list()
+    |> Enum.map(fn {_key, resource, _runtime_calls} ->
+      EMLX.NIF.program_replay_status(resource)
+    end)
+    |> Enum.flat_map(fn
+      {:ok, []} -> []
+      {:ok, entries} -> [entries]
+    end)
+  end
+
+  @doc """
+  Returns the kernels of every recorded program, as a list of
+  `{stream_index, kernels}` per program, where `kernels` lists
+  `{kernel_name, dispatches}` in dispatch order, one entry for each run of
+  consecutive dispatches of one kernel, with the run's length. A kernel MLX
+  did not create through its kernel cache is named `""`. Each memory
+  barrier between dispatches is an entry `{"barrier", 0}`: the kernels
+  between two barriers may run at the same time. Programs without a
+  recording are left out.
+  """
+  @spec replay_kernels() :: [[{integer(), [{String.t(), non_neg_integer()}]}]]
+  def replay_kernels do
+    dispatch_cache_table()
+    |> :ets.tab2list()
+    |> Enum.map(fn {_key, resource, _runtime_calls} ->
+      EMLX.NIF.program_replay_kernels(resource)
+    end)
+    |> Enum.flat_map(fn
+      {:ok, []} -> []
+      {:ok, entries} -> [entries]
+    end)
+  end
+
+  @doc """
+  Compiles `fun` for the arguments `fixed ++ templates` with the EMLX
+  compiler and `opts` (as `Nx.Defn.compile/3` takes them, `:compiler`
+  left out), and binds `fixed`, a list of containers of tensors: their
+  inputs are prepared once, here. Returns a function that takes the
+  other arguments as a list, of the shapes and types of `templates`,
+  and returns what `fun` returns. Positions in `opts[:donate]` count
+  `fixed` first. `fixed` must stay alive and unchanged while the
+  function is used.
+  """
+  @spec bind(function(), [Nx.Container.t()], [Nx.Container.t()], keyword()) :: ([Nx.Container.t()] -> term())
+  def bind(fun, fixed, templates, opts) when is_function(fun) and is_list(fixed) and is_list(templates) do
+    fixed_templates = Enum.map(fixed, &Nx.Defn.Composite.traverse(&1, fn tensor -> Nx.to_template(tensor) end))
+    {lazy_fun, params, _templates, _lazies} = Nx.Defn.Compiler.to_lazy_params(fun, fixed_templates ++ templates)
+
+    options =
+      Nx.Defn.default_options()
+      |> Keyword.merge(opts)
+      |> Keyword.put(:compiler, __MODULE__)
+      |> Keyword.put_new(:hooks, %{})
+
+    bound = Nx.Defn.Compiler.__compile__(lazy_fun, params, options).({:bind, Nx.Defn.Composite.flatten_list(fixed)})
+
+    fn args ->
+      [result] = bound.([Nx.Defn.Composite.flatten_list(args)])
+      result
+    end
+  end
 
   @impl Nx.Defn.Compiler
   def __jit__(key, vars, fun, args_list, opts) do
@@ -1887,7 +2043,8 @@ defmodule EMLX do
     queue = Keyword.get(opts, :command_queue)
     device = Keyword.get(opts, :device, default_device())
 
-    cache_key = compile_cache_key(key, vars, hooks, device)
+    call = call_options(vars, opts)
+    cache_key = {compile_cache_key(key, vars, hooks, device), call}
 
     eval_fn =
       case EMLX.CompileCache.fetch(cache_key) do
@@ -1895,7 +2052,7 @@ defmodule EMLX do
           cached
 
         {:error, :cache_miss} ->
-          built = native_compile(vars, fun, device)
+          built = native_compile(vars, fun, device, call)
           EMLX.CompileCache.put(cache_key, built)
       end
 
@@ -1906,7 +2063,36 @@ defmodule EMLX do
   # compiled program resource, returning the resulting eval closure. Single-mode:
   # any op not yet implemented raises `ArgumentError` ("does not yet lower op
   # ...") straight through to the caller — there is no whole-`defn` fallback lane.
-  defp native_compile(vars, fun, device) do
+  defp call_options(vars, opts) do
+    donated = MapSet.new(Keyword.get(opts, :donate, []))
+
+    mask =
+      vars
+      |> Enum.with_index()
+      |> Enum.flat_map(fn {var, index} ->
+        List.duplicate(
+          MapSet.member?(donated, index),
+          length(Nx.Defn.Composite.flatten_list([var]))
+        )
+      end)
+
+    %{donate: mask, donates?: Enum.any?(mask), replay: replay_option(opts)}
+  end
+
+  defp replay_option(opts) do
+    case {Keyword.get(opts, :replay, false), Keyword.get(opts, :replay_max_bytes)} do
+      {true, bytes} when is_integer(bytes) and bytes > 0 -> bytes
+      {replay, _bytes} -> replay
+    end
+  end
+
+  defp start_program(worker, program, refs, %{donates?: false, replay: false}),
+    do: EMLX.NIF.eval_program(worker, program, refs)
+
+  defp start_program(worker, program, refs, %{donate: donate, replay: replay}),
+    do: EMLX.NIF.call_program(worker, program, refs, donate, replay)
+
+  defp native_compile(vars, fun, device, call) do
     output_expr = fun.(vars)
     {worker, effective_device} = resolve_worker(device)
     # `vars`' flattened leaf count is the true call arity — passed through so
@@ -1974,10 +2160,9 @@ defmodule EMLX do
           nil
       end)
 
-    fn [params] ->
-      {worker, dev} = resolve_worker(effective_device)
-      tensors = materialise_input_tensors(params, dev)
-      quant_signature = quant_signature(tensors, quantizable_positions)
+    program_id = make_ref()
+
+    run = fn tensors, quant_signature, refs, worker, dev ->
 
       # The plain (non-quantized) resource was already looked up/compiled
       # (and cached under `{base_key, %{}}`) by our caller, so the common
@@ -1991,7 +2176,8 @@ defmodule EMLX do
         if quant_signature == %{} do
           {resource, runtime_calls}
         else
-          get_or_compile_program(
+          quantized_program(
+            program_id,
             base_key,
             quant_signature,
             fn -> fun.(vars) end,
@@ -2002,13 +2188,15 @@ defmodule EMLX do
         end
 
       job_ref =
-        EMLX.NIF.eval_program(worker, program_resource, input_refs(tensors))
+        worker
+        |> start_program(program_resource, refs, call)
         |> unwrap!()
 
       # `eval_program` already trims any keepalive tail on the native side
       # (see `EMLX.Native.Program.num_real_outputs`'s doc) — every ref
       # returned here is a real output, one per `output_template` leaf.
       out_refs = await_worker(job_ref, runtime_calls, tensors, dev)
+      tensor_at = List.to_tuple(tensors)
 
       # Reconstruct output tensors: traverse the output expression template
       # (provides type/shape/names) and attach each returned resource ref as
@@ -2034,7 +2222,7 @@ defmodule EMLX do
           {out_refs, output_param_positions, quantized_leaf_specs},
           fn leaf, {refs, [pos | pos_rest], [quant_spec | quant_rest]} ->
             {emlx_tensor, refs_rest} =
-              case {pos && Enum.at(tensors, pos), quant_spec} do
+              case {pos && elem(tensor_at, pos), quant_spec} do
                 {%Nx.Tensor{
                    data: %EMLX.Backend{quantization_config: %EMLX.Quantization.Config{}}
                  } = t, _} ->
@@ -2078,6 +2266,33 @@ defmodule EMLX do
 
       [output_container]
     end
+
+    fn
+      [params] ->
+        {worker, dev} = resolve_worker(effective_device)
+        tensors = materialise_input_tensors(params, dev)
+        run.(tensors, quant_signature(tensors, quantizable_positions, 0), input_refs(tensors), worker, dev)
+
+      {:bind, fixed} ->
+        {_worker, bound_dev} = resolve_worker(effective_device)
+        bound = bound_inputs(fixed, bound_dev, quantizable_positions)
+
+        fn [params] ->
+          {worker, dev} = resolve_worker(effective_device)
+          {fixed_tensors, fixed_signature, fixed_refs} =
+            if dev == bound_dev, do: bound, else: bound_inputs(elem(bound, 0), dev, quantizable_positions)
+
+          tensors = materialise_input_tensors(params, dev)
+          first = length(fixed_tensors)
+          signature = Map.merge(fixed_signature, quant_signature(tensors, quantizable_positions, first))
+          run.(fixed_tensors ++ tensors, signature, fixed_refs ++ input_refs(tensors), worker, dev)
+        end
+    end
+  end
+
+  defp bound_inputs(fixed, dev, quantizable_positions) do
+    tensors = materialise_input_tensors(fixed, dev)
+    {tensors, quant_signature(tensors, quantizable_positions, 0), input_refs(tensors)}
   end
 
   # Reassembles the 2-3 physical refs `EMLX.Native.Expr.lower/2` emitted for
@@ -2131,12 +2346,16 @@ defmodule EMLX do
   defp wrap_with_queue(nil, eval_fn), do: eval_fn
 
   defp wrap_with_queue(queue, eval_fn) do
-    fn inputs ->
-      EMLX.CommandQueue.with_queue(queue, fn ->
-        result = eval_fn.(inputs)
-        force_eval_outputs(result)
-        result
-      end)
+    fn
+      {:bind, _fixed} = bind ->
+        wrap_with_queue(queue, eval_fn.(bind))
+
+      inputs ->
+        EMLX.CommandQueue.with_queue(queue, fn ->
+          result = eval_fn.(inputs)
+          force_eval_outputs(result)
+          result
+        end)
     end
   end
 
@@ -2193,7 +2412,7 @@ defmodule EMLX do
   # be eval'd on the GPU worker when `opts[:device]`/`default_device()` is `:gpu`.
   defp materialise_input_tensors(params, dev) do
     Enum.map(params, fn lazy ->
-      case lazy.() do
+      case if(is_function(lazy, 0), do: lazy.(), else: lazy) do
         %Nx.Tensor{data: %EMLX.Backend{ref: {^dev, _}}} = t ->
           t
 
@@ -2227,9 +2446,9 @@ defmodule EMLX do
   # either — otherwise every distinct quantized tensor identity would mint
   # its own permanently-unreused dispatch-cache entry for an
   # otherwise structurally-identical program.
-  defp quant_signature(tensors, allowed_positions) do
+  defp quant_signature(tensors, allowed_positions, first) do
     tensors
-    |> Enum.with_index()
+    |> Enum.with_index(first)
     |> Enum.reduce(%{}, fn {tensor, pos}, sig ->
       cond do
         not MapSet.member?(allowed_positions, pos) -> sig
@@ -2263,6 +2482,31 @@ defmodule EMLX do
   # caller (`build_native_eval_fn/9`) that re-derives `output_expr` via
   # `fun.(vars)` only actually retraces when this cache misses, not on
   # every call.
+  defp quantized_program(program_id, base_key, quant_signature, thunk, num_inputs, worker, dev) do
+    table = ensure_named_ets_table(@quantized_program_memo_table)
+    identity = quantized_inputs_identity(quant_signature)
+
+    case :ets.lookup(table, program_id) do
+      [{_program_id, ^identity, found}] ->
+        found
+
+      _other ->
+        found = get_or_compile_program(base_key, quant_signature, thunk, num_inputs, worker, dev)
+        :ets.insert(table, {program_id, identity, found})
+        found
+    end
+  end
+
+  defp quantized_inputs_identity(quant_signature) do
+    for {position, config} <- quant_signature do
+      {position, config.group_size, config.bits, config.mode, tensor_identity(config.scales),
+       tensor_identity(config.biases)}
+    end
+  end
+
+  defp tensor_identity(%Nx.Tensor{data: %EMLX.Backend{ref: ref}}), do: ref
+  defp tensor_identity(nil), do: nil
+
   defp get_or_compile_program(
          base_key,
          quant_signature,
@@ -2574,6 +2818,28 @@ defmodule EMLX do
   def clear_cache, do: EMLX.NIF.clear_cache() |> unwrap!()
 
   @doc """
+  Forgets every compiled program and cached compile closure: the
+  closures of `EMLX.CompileCache` and the structural program table.
+  Arrays that only those held (such as the parameters a dropped model's
+  compiled functions referred to) can then be freed. Later calls compile
+  again on first use.
+
+  ## Examples
+
+      EMLX.clear_compiled()
+      #=> :ok
+  """
+  def clear_compiled do
+    if Process.whereis(EMLX.CompileCache), do: EMLX.CompileCache.clear()
+
+    for table <- [@native_dispatch_cache_table, @dispatch_key_by_id_table, @quantized_program_memo_table],
+        :ets.whereis(table) != :undefined,
+        do: :ets.delete_all_objects(table)
+
+    :ok
+  end
+
+  @doc """
   Resets the peak memory counter to zero.
 
   ## Examples
@@ -2596,6 +2862,29 @@ defmodule EMLX do
   """
   def set_memory_limit(limit) when is_integer(limit) and limit >= 0 do
     EMLX.NIF.set_memory_limit(limit) |> unwrap!()
+  end
+
+  @doc """
+  Sets the memory ceiling in bytes: a hard limit on MLX's active and
+  cached buffers. Returns `{:ok, previous}`, or `{:error, message}`
+  when the MLX build has no memory ceiling (it needs
+  `imachine_diffusion/vendor/mlx.patch`).
+
+  An allocation that would go over the ceiling first releases cached
+  buffers; when it still would, the computation raises an
+  `EMLX.NIFError` whose message starts with
+  `"[metal::malloc] Memory ceiling"`. `0` sets no ceiling, the default.
+
+  ## Examples
+
+      {:ok, previous} = EMLX.set_memory_ceiling(30_000_000_000)
+      EMLX.set_memory_ceiling(previous)
+  """
+  def set_memory_ceiling(ceiling) when is_integer(ceiling) and ceiling >= 0 do
+    case EMLX.NIF.set_memory_ceiling(ceiling) do
+      {:ok, previous} -> {:ok, previous}
+      {:error, message} -> {:error, List.to_string(message)}
+    end
   end
 
   @doc """

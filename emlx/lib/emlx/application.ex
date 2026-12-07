@@ -51,7 +51,10 @@ defmodule EMLX.Application do
     ensure_default_worker!(:gpu, _gpu_optional? = true)
     ensure_worker!(:runtime_call_worker, :cpu, _gpu_optional? = false)
     ensure_worker!(:runtime_call_worker, :gpu, _gpu_optional? = true)
-    Supervisor.start_link([EMLX.CompileCache], strategy: :one_for_one, name: __MODULE__)
+    Supervisor.start_link([EMLX.CacheTables, EMLX.CompileCache],
+      strategy: :one_for_one,
+      name: __MODULE__
+    )
   end
 
   @doc """
@@ -67,6 +70,17 @@ defmodule EMLX.Application do
   """
   def default_worker(device) when device in [:cpu, :gpu] do
     :persistent_term.get(persistent_term_key(:default_worker, device))
+  end
+
+  @doc """
+  Returns the devices that have an application-default worker: `:cpu`
+  always, and `:gpu` where Metal is available.
+  """
+  @spec devices() :: [:cpu | :gpu]
+  def devices do
+    for device <- [:cpu, :gpu],
+        :persistent_term.get(persistent_term_key(:default_worker, device), nil) != nil,
+        do: device
   end
 
   @doc """

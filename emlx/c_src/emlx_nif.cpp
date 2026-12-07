@@ -122,14 +122,17 @@ NIF(copy) {
 static ERL_NIF_TERM to_blob_term(ErlNifEnv *out_env, mlx::core::array *t,
                                  size_t byte_size) {
   if (t->flags().row_contiguous) {
-    // Zero-copy: alias the MLX buffer via the existing tensor resource.
-    // Invariant: lib/emlx.ex calls eval(tensor) before this NIF, so
-    // data<void>() is guaranteed non-null and stable (MLX arrays are immutable
-    // once materialised). enif_make_resource_binary keeps the resource alive
-    // until the binary is GC'd, decoupling the binary lifetime from Elixir GC
-    // of the tensor term.
-    return enif_make_resource_binary(out_env, static_cast<void *>(t),
-                                     t->data<void>(), byte_size);
+    auto *alias = static_cast<mlx::core::array *>(enif_alloc_resource(
+        resource_object<mlx::core::array>::type, sizeof(mlx::core::array)));
+    if (!alias) {
+      throw std::runtime_error("Unable to allocate alias resource");
+    }
+
+    new (alias) mlx::core::array(*t);
+    ERL_NIF_TERM alias_bin = enif_make_resource_binary(
+        out_env, alias, alias->data<void>(), byte_size);
+    enif_release_resource(alias);
+    return alias_bin;
   }
 
   // Non-contiguous: materialise a fresh row-major copy, wrap it in a minimal
@@ -171,6 +174,51 @@ NIF(to_blob) {
 
 uint64_t elem_count(std::vector<int> shape) {
   return std::accumulate(shape.begin(), shape.end(), uint64_t{1}, std::multiplies<uint64_t>{});
+}
+
+NIF(from_file) {
+  BINARY_PARAM(0, path);
+  ErlNifSInt64 offset;
+  ErlNifSInt64 size;
+  if (!enif_get_int64(env, argv[1], &offset) ||
+      !enif_get_int64(env, argv[2], &size) || offset < 0 || size < 0)
+    return nx::nif::error(env, "Unable to get offset and size params.");
+  SHAPE_PARAM(3, shape);
+  TYPE_PARAM(4, type);
+
+  if (static_cast<size_t>(size) / dtype_sizes[type_atom] < elem_count(shape))
+    return nx::nif::error(env,
+                          "File range is too small for the requested shape");
+
+  std::string file(reinterpret_cast<const char *>(path.data), path.size);
+  int fd = open(file.c_str(), O_RDONLY);
+  if (fd < 0)
+    return nx::nif::error(env, ("Cannot open " + file).c_str());
+#ifdef __APPLE__
+  fcntl(fd, F_NOCACHE, 1);
+#endif
+
+  allocator::Buffer buffer = allocator::malloc(size);
+  char *target = static_cast<char *>(buffer.raw_ptr());
+  int64_t done = 0;
+  while (done < size) {
+    size_t piece = static_cast<size_t>(std::min<int64_t>(size - done, 1 << 30));
+    ssize_t got = pread(fd, target + done, piece, offset + done);
+    if (got <= 0) {
+      close(fd);
+      allocator::free(buffer);
+      return nx::nif::error(env, ("Cannot read " + file).c_str());
+    }
+    done += got;
+  }
+  close(fd);
+
+  try {
+    auto deleter = [](allocator::Buffer buf) { allocator::free(buf); };
+    TENSOR(mlx::core::array(buffer, to_shape(shape), type, deleter));
+  } catch (const std::exception &e) {
+    return nx::nif::error(env, e.what());
+  }
 }
 
 NIF(from_blob) {
@@ -456,7 +504,6 @@ NIF(argsort) {
 NIF(eval) {
   TENSOR_PARAM(0, t);
   mlx::core::eval(*t);
-  mlx::core::synchronize();
   return nx::nif::ok(env);
 }
 
@@ -1323,6 +1370,18 @@ NIF(set_memory_limit) {
   return nx::nif::ok(env, enif_make_uint64(env, prev));
 }
 
+NIF(set_memory_ceiling) {
+  ErlNifUInt64 ceiling;
+  if (!enif_get_uint64(env, argv[0], &ceiling))
+    return nx::nif::error(env, "Unable to get ceiling param.");
+#ifdef MLX_HAS_MEMORY_CEILING
+  uint64_t prev = static_cast<uint64_t>(mlx::core::set_memory_ceiling(static_cast<size_t>(ceiling)));
+  return nx::nif::ok(env, enif_make_uint64(env, prev));
+#else
+  return nx::nif::error(env, "This MLX build has no memory ceiling.");
+#endif
+}
+
 NIF(set_cache_limit) {
   ErlNifUInt64 limit;
   if (!enif_get_uint64(env, argv[0], &limit))
@@ -1513,6 +1572,8 @@ ERL_NIF_TERM fast_rope_positions_async(ErlNifEnv *, int, const ERL_NIF_TERM []);
 ERL_NIF_TERM fast_sdpa_causal_key_masked_async(ErlNifEnv *, int, const ERL_NIF_TERM []);
 ERL_NIF_TERM fast_sdpa_causal_async(ErlNifEnv *, int, const ERL_NIF_TERM []);
 ERL_NIF_TERM fast_swiglu_async(ErlNifEnv *, int, const ERL_NIF_TERM []);
+ERL_NIF_TERM fast_group_norm_async(ErlNifEnv *, int, const ERL_NIF_TERM []);
+ERL_NIF_TERM fast_nearest_upsample_2x_async(ErlNifEnv *, int, const ERL_NIF_TERM []);
 ERL_NIF_TERM kv_cache_attention_async(ErlNifEnv *, int, const ERL_NIF_TERM []);
 ERL_NIF_TERM kv_cache_attention_masked_async(ErlNifEnv *, int, const ERL_NIF_TERM []);
 ERL_NIF_TERM kv_cache_sdpa_update_async(ErlNifEnv *, int, const ERL_NIF_TERM []);
@@ -1746,6 +1807,7 @@ ASYNC_NIF(eval_many)
 ASYNC_NIF(to_blob)
 ASYNC_NIF(tensor_to_shm)
 ASYNC_NIF(item)
+ASYNC_NIF(from_file)
 ASYNC_NIF(from_blob)
 ASYNC_NIF(scalar_tensor)
 
@@ -1884,6 +1946,9 @@ ASYNC_NIF(window_scatter_min)
 NIF(eval_program) { return emlx::native::eval_program(env, argc, argv); }
 ASYNC_NIF(eval_program)
 
+NIF(call_program) { return emlx::native::call_program(env, argc, argv); }
+ASYNC_NIF(call_program)
+
 static ErlNifFunc nif_funcs[] = {
     // No dirty-scheduler flag: eval/eval_many post to a dedicated Worker
     // OS thread via async_dispatch (emlx_async.hpp) and return immediately —
@@ -1896,6 +1961,7 @@ static ErlNifFunc nif_funcs[] = {
     {"to_blob", 3, to_blob_async},
     {"tensor_to_shm", 3, tensor_to_shm_async},
     {"item", 2, item_async},
+    {"from_file", 7, from_file_async},
     {"from_blob", 5, from_blob_async},
     {"scalar_tensor", 4, scalar_tensor_async},
 
@@ -2036,9 +2102,10 @@ static ErlNifFunc nif_funcs[] = {
     {"tensor_data_ptr", 1, tensor_data_ptr, ERL_NIF_DIRTY_JOB_CPU_BOUND},
     {"array_from_ptr", 5, array_from_ptr, ERL_NIF_DIRTY_JOB_CPU_BOUND},
     {"memory_info", 0, memory_info},
-    {"clear_cache", 0, clear_cache},
+    {"clear_cache", 0, clear_cache, ERL_NIF_DIRTY_JOB_IO_BOUND},
     {"reset_peak_memory", 0, reset_peak_memory},
     {"set_memory_limit", 1, set_memory_limit},
+    {"set_memory_ceiling", 1, set_memory_ceiling},
     {"set_cache_limit", 1, set_cache_limit},
     {"metal_start_capture", 1, metal_start_capture},
     {"metal_stop_capture", 0, metal_stop_capture},
@@ -2065,6 +2132,8 @@ static ErlNifFunc nif_funcs[] = {
     {"fast_layer_norm", 6, fast_layer_norm_async},
     {"fast_layer_norm_no_bias", 5, fast_layer_norm_no_bias_async},
     {"fast_swiglu", 4, fast_swiglu_async},
+    {"fast_group_norm", 7, fast_group_norm_async},
+    {"fast_nearest_upsample_2x", 3, fast_nearest_upsample_2x_async},
     {"kv_cache_attention", 9, kv_cache_attention_async},
     {"kv_cache_attention_masked", 10, kv_cache_attention_masked_async},
     {"kv_cache_sdpa_update", 9, kv_cache_sdpa_update_async},
@@ -2075,6 +2144,9 @@ static ErlNifFunc nif_funcs[] = {
     // reasoning as eval/eval_many above (item 3.8 fold-in).
     {"compile_program", 2, emlx::native::compile_program_async},
     {"eval_program", 3, eval_program_async},
+    {"call_program", 5, call_program_async},
+    {"program_replay_status", 1, emlx::native::program_replay_status},
+    {"program_replay_kernels", 1, emlx::native::program_replay_kernels},
     // resolve_runtime_call is NOT worker-routed: it only decodes a reply and
     // memcpy's it into pre-registered buffers/notifies a condvar — no MLX
     // graph work, so it can run directly on the calling BEAM scheduler.

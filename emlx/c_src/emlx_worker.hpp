@@ -2,7 +2,7 @@
 
 // emlx::Worker — one OS thread + one mlx::core::Stream.
 //
-// Each Worker owns a dedicated std::thread that pulls Jobs from a
+// Each Worker owns a dedicated pthread (with a 64 MB stack) that pulls Jobs from a
 // FIFO queue and runs them. The thread sets the worker's MLX Stream
 // as its current-thread default on startup, so any MLX op invoked
 // from inside a Job (mx::eval, mx::synchronize, etc.) dispatches to
@@ -27,7 +27,9 @@
 #include <deque>
 #include <functional>
 #include <future>
+#include <memory>
 #include <mutex>
+#include <pthread.h>
 #include <stdexcept>
 #include <thread>
 
@@ -63,7 +65,7 @@ public:
       : device_(device), stream_(/*placeholder index*/ -1, device) {
     std::promise<mlx::core::Stream> stream_promise;
     auto stream_future = stream_promise.get_future();
-    thread_ = std::thread(&Worker::thread_main, this, std::move(stream_promise));
+    start_thread(std::move(stream_promise));
     // Blocks (or rethrows) until the worker thread has registered its
     // stream and signalled ready.
     //
@@ -75,9 +77,7 @@ public:
     try {
       stream_ = stream_future.get();
     } catch (...) {
-      if (thread_.joinable()) {
-        thread_.join();
-      }
+      join_thread();
       throw;
     }
   }
@@ -93,9 +93,7 @@ public:
       stop_ = true;
     }
     cv_.notify_all();
-    if (thread_.joinable()) {
-      thread_.join();
-    }
+    join_thread();
   }
 
   Worker(const Worker &) = delete;
@@ -168,7 +166,44 @@ public:
   }
 
 private:
+  static constexpr size_t kStackSize = 64 * 1024 * 1024;
+
+  struct ThreadStart {
+    Worker *worker;
+    std::promise<mlx::core::Stream> stream_promise;
+  };
+
+  static void *thread_entry(void *arg) {
+    std::unique_ptr<ThreadStart> start(static_cast<ThreadStart *>(arg));
+    start->worker->thread_main(std::move(start->stream_promise));
+    return nullptr;
+  }
+
+  void start_thread(std::promise<mlx::core::Stream> stream_promise) {
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, kStackSize);
+    auto *start = new ThreadStart{this, std::move(stream_promise)};
+    int result = pthread_create(&thread_, &attr, &Worker::thread_entry, start);
+    pthread_attr_destroy(&attr);
+
+    if (result != 0) {
+      delete start;
+      throw std::runtime_error("cannot start the EMLX worker thread");
+    }
+
+    joinable_ = true;
+  }
+
+  void join_thread() {
+    if (joinable_) {
+      pthread_join(thread_, nullptr);
+      joinable_ = false;
+    }
+  }
+
   void thread_main(std::promise<mlx::core::Stream> stream_promise) {
+
     // Allocate the stream on THIS thread (MLX thread-locality requirement —
     // see constructor comment). Pin all MLX ops issued from this thread to
     // our stream by making it the per-thread default. Only ops invoked
@@ -200,7 +235,7 @@ private:
 
       // Jobs are responsible for their own exception handling and for
       // delivering a reply to the calling BEAM process via enif_send.
-      // We never let an exception escape into the std::thread wrapper
+      // We never let an exception escape into thread_entry
       // (which would call std::terminate).
       try {
         job();
@@ -221,7 +256,8 @@ private:
 
   mlx::core::Device device_;
   mlx::core::Stream stream_;
-  std::thread thread_;
+  pthread_t thread_{};
+  bool joinable_ = false;
   std::mutex mutex_;
   std::condition_variable cv_;
   std::deque<Job> queue_;

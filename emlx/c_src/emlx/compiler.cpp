@@ -10,13 +10,19 @@
 // integers, no lockstep parity table to maintain.
 
 #include "emlx/compiler.hpp"
+#include "emlx/kernels.hpp"
+#include "emlx/small_qmm.hpp"
+#include "emlx/chunked_top_k.hpp"
 #include "emlx_runtime_call_bridge.hpp"
 #include "mlx/allocator.h"
 #include "mlx/compile_impl.h"
 #include "mlx/primitives.h"
+#include <algorithm>
 #include <atomic>
+#include <cstdlib>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <condition_variable>
 #include <mutex>
 #include <numeric>
@@ -827,8 +833,43 @@ static const std::unordered_map<std::string, OpFn> op_registry = {
        bool has_bias = attrs[4] != 0;
        std::optional<mlx::core::array> biases_opt =
            has_bias ? std::make_optional(ops[3]) : std::nullopt;
+       if (auto small = emlx::small_quantized_matmul(ops[0], ops[1], ops[2], biases_opt,
+                                                     transpose, group_size, bits, mode)) {
+         return *small;
+       }
        return mlx::core::quantized_matmul(ops[0], ops[1], ops[2], biases_opt,
                                           transpose, group_size, bits, mode);
+     }},
+
+    {"gather_mm_transposed",
+     [](const auto &ops, const auto &attrs) {
+       bool has_lhs = attrs[0] != 0;
+       bool sorted = attrs[1] != 0;
+       std::optional<mlx::core::array> lhs_opt =
+           has_lhs ? std::make_optional(ops[2]) : std::nullopt;
+       std::optional<mlx::core::array> rhs_opt =
+           std::make_optional(ops[has_lhs ? 3 : 2]);
+       return mlx::core::gather_mm(ops[0], mlx::core::swapaxes(ops[1], -1, -2),
+                                   lhs_opt, rhs_opt, sorted);
+     }},
+
+    {"gather_qmm",
+     [](const auto &ops, const auto &attrs) {
+       int group_size = static_cast<int>(attrs[0]);
+       int bits = static_cast<int>(attrs[1]);
+       std::string mode = attrs[2].as_mode();
+       bool has_bias = attrs[3] != 0;
+       bool has_lhs = attrs[4] != 0;
+       bool sorted = attrs[5] != 0;
+       size_t next = 3;
+       std::optional<mlx::core::array> biases_opt =
+           has_bias ? std::make_optional(ops[next++]) : std::nullopt;
+       std::optional<mlx::core::array> lhs_opt =
+           has_lhs ? std::make_optional(ops[next++]) : std::nullopt;
+       std::optional<mlx::core::array> rhs_opt = std::make_optional(ops[next]);
+       return mlx::core::gather_qmm(ops[0], ops[1], ops[2], biases_opt,
+                                    lhs_opt, rhs_opt, true, group_size, bits,
+                                    mode, sorted);
      }},
 
     // ── indexing / selection ─────────────────────────────────────────────────
@@ -921,7 +962,15 @@ static const std::unordered_map<std::string, OpFn> op_registry = {
        for (int i = 0; i < n_dims; i++)
          sv[i] = static_cast<int>(attrs[2 + 2 * n_dims + i]);
 
-       // Build per-dim clamped start components (shape [1]) then concatenate.
+       if (dyn_mask == 0) {
+         mlx::core::Shape starts(n_dims), stops(n_dims), strides(n_dims, 1);
+         for (int i = 0; i < n_dims; i++) {
+           starts[i] = std::max(0, std::min(sv[i], input_shape[i] - lengths[i]));
+           stops[i] = starts[i] + lengths[i];
+         }
+         return mlx::core::slice_update(ops[0], ops[1], starts, stops, strides);
+       }
+
        std::vector<mlx::core::array> start_components;
        start_components.reserve(n_dims);
        int dyn_op_idx = 2; // ops[0]=input, ops[1]=slice, ops[2..]=dynamic starts
@@ -1382,6 +1431,18 @@ static const std::unordered_map<std::string, OpFn> op_registry = {
      }},
 
     // swiglu: operands = [gate, up]; no attrs.  silu(gate) * up.
+    {"fast_group_norm",
+     [](const auto &ops, const auto &attrs) {
+       return emlx::kernels::group_norm(ops[0], ops[1], ops[2],
+                                        static_cast<int>(attrs[0]),
+                                        attr_to_float(attrs[1]));
+     }},
+
+    {"fast_nearest_upsample_2x",
+     [](const auto &ops, const auto &) {
+       return emlx::kernels::nearest_upsample_2x(ops[0]);
+     }},
+
     {"fast_swiglu",
      [](const auto &ops, const auto &) {
        return mlx::core::multiply(
@@ -1601,6 +1662,20 @@ static const std::unordered_map<std::string, OpFn> op_registry = {
        const auto &freqs = ops[2];
        int dims = static_cast<int>(attrs[0]);
        bool traditional = attrs[1] != 0;
+
+       if (a.ndim() == 4 && a.shape(1) == 1 && a.shape(2) > 1) {
+         int B = pos.shape(0);
+         auto offsets = mlx::core::reshape(
+             mlx::core::slice(pos, to_shape({0, 0}), to_shape({B, 1}),
+                              to_shape({1, 1})),
+             to_shape({B}));
+         auto heads_first = mlx::core::reshape(
+             a, to_shape({a.shape(0), a.shape(2), 1, a.shape(3)}));
+         auto rotated = mlx::core::fast::rope(
+             heads_first, dims, traditional, std::nullopt,
+             attr_to_float(attrs[2]), offsets, freqs);
+         return mlx::core::reshape(rotated, a.shape());
+       }
 
        if (a.ndim() == 4 && a.shape(2) > 1) {
          if (traditional) {
@@ -1929,7 +2004,46 @@ make_runtime_or_io_call(const std::vector<mlx::core::array> &ops,
   return mlx::core::array::make_arrays(shapes, dtypes, primitive, ops);
 }
 
+static std::vector<mlx::core::array> top_k(const mlx::core::array &t,
+                                            int axis, int k) {
+  if (auto chunked = emlx::chunked_top_k(t, axis, k)) {
+    return *chunked;
+  }
+  auto key = mlx::core::negative(t);
+  if (mlx::core::issubdtype(t.dtype(), mlx::core::floating)) {
+    auto first = mlx::core::array(-std::numeric_limits<float>::infinity(),
+                                  t.dtype());
+    key = mlx::core::where(mlx::core::isnan(t), first, key);
+  }
+  auto order = mlx::core::argsort(key, axis);
+  mlx::core::Shape start(t.ndim(), 0);
+  mlx::core::Shape stop = order.shape();
+  stop[axis] = k;
+  auto indices = mlx::core::slice(order, start, stop);
+  return {mlx::core::take_along_axis(t, indices, axis),
+          mlx::core::astype(indices, mlx::core::int32)};
+}
+
 static const std::unordered_map<std::string, MultiOpFn> multi_op_registry = {
+    {"top_k",
+     [](const auto &ops, const auto &attrs) -> std::vector<mlx::core::array> {
+       return top_k(ops[0], static_cast<int>(attrs[0]),
+                    static_cast<int>(attrs[1]));
+     }},
+
+    {"gated_delta_projections",
+     [](const auto &ops, const auto &attrs) -> std::vector<mlx::core::array> {
+       return emlx::kernels::gated_delta_projections(
+           ops[0], ops[1], ops[2], ops[3], ops[4], ops[5], ops[6], ops[7],
+           attrs[0] != 0);
+     }},
+
+    {"gated_delta",
+     [](const auto &ops, const auto &attrs) -> std::vector<mlx::core::array> {
+       return emlx::kernels::gated_delta(ops[0], ops[1], ops[2], ops[3],
+                                         ops[4], ops[5], attrs[0] != 0);
+     }},
+
     // runtime_call: operands = flattened callback-argument leaves, in order.
     // attrs = [callback_index, n_outputs, dtype0, n_dims0, d0.., dtype1,
     // n_dims1, d1.., ...] — see EMLX.Native.Expr's moduledoc iattrs table.
@@ -2325,10 +2439,98 @@ static std::mutex s_mlx_compile_mutex;
 // graphs don't accumulate.  Called by default_dtor<Expr> when the BEAM resource
 // is GC'd.
 
+struct RecordedProgram {
+  Expr *program;
+  int stream;
+  size_t bytes;
+  std::uint64_t used;
+};
+
+static std::mutex s_replay_budget_mutex;
+static std::vector<RecordedProgram> s_recorded_programs;
+static std::uint64_t s_replay_clock = 0;
+
+static size_t replay_total_limit() {
+  static const size_t limit = [] {
+    const char *value = std::getenv("EMLX_REPLAY_TOTAL_MB");
+    long megabytes = value == nullptr ? 2048 : std::atol(value);
+    return static_cast<size_t>(std::max(0L, megabytes)) << 20;
+  }();
+  return limit;
+}
+
+static void touch_recording(Expr *program, int stream) {
+  std::lock_guard<std::mutex> lk(s_replay_budget_mutex);
+  for (auto &entry : s_recorded_programs) {
+    if (entry.program == program && entry.stream == stream) {
+      entry.used = ++s_replay_clock;
+      return;
+    }
+  }
+}
+
+static void drop_recording(const RecordedProgram &entry) {
+  std::unique_lock<std::mutex> lk(entry.program->replay_mutex, std::try_to_lock);
+  if (!lk.owns_lock())
+    return;
+  auto found = entry.program->replays.find(entry.stream);
+  if (found != entry.program->replays.end()) {
+    found->second.recording.reset();
+    found->second.calls = 0;
+  }
+}
+
+static void admit_recording(Expr *program, int stream, size_t bytes) {
+  std::lock_guard<std::mutex> lk(s_replay_budget_mutex);
+  s_recorded_programs.push_back({program, stream, bytes, ++s_replay_clock});
+  size_t total = 0;
+  for (auto &entry : s_recorded_programs)
+    total += entry.bytes;
+  std::vector<RecordedProgram> oldest(s_recorded_programs.begin(),
+                                      s_recorded_programs.end() - 1);
+  std::sort(oldest.begin(), oldest.end(),
+            [](const RecordedProgram &a, const RecordedProgram &b) {
+              return a.used < b.used;
+            });
+  for (auto &victim : oldest) {
+    if (total <= replay_total_limit())
+      break;
+    drop_recording(victim);
+    total -= victim.bytes;
+    s_recorded_programs.erase(
+        std::remove_if(s_recorded_programs.begin(), s_recorded_programs.end(),
+                       [&](const RecordedProgram &entry) {
+                         return entry.program == victim.program &&
+                                entry.stream == victim.stream;
+                       }),
+        s_recorded_programs.end());
+  }
+}
+
+static void forget_recordings(Expr *program) {
+  std::lock_guard<std::mutex> lk(s_replay_budget_mutex);
+  s_recorded_programs.erase(
+      std::remove_if(s_recorded_programs.begin(), s_recorded_programs.end(),
+                     [&](const RecordedProgram &entry) { return entry.program == program; }),
+      s_recorded_programs.end());
+}
+
 Expr::~Expr() {
+  forget_recordings(this);
   if (compile_id != 0) {
     std::lock_guard<std::mutex> lk(s_mlx_compile_mutex);
     mlx::core::detail::compile_erase(compile_id);
+  }
+  std::uintptr_t id = compile_id;
+  for (Worker *worker : workers) {
+    try {
+      worker->post([id] {
+        std::lock_guard<std::mutex> lk(s_mlx_compile_mutex);
+        mlx::core::detail::compile_erase(id);
+      });
+    } catch (const std::runtime_error &) {
+    }
+    enif_release_resource(worker);
   }
 }
 
@@ -2450,6 +2652,198 @@ FINE_ASYNC_NIF(compile_program)
 //
 // argv[0] : program_ref  (emlx::native::Expr resource)
 // argv[1] : input_refs   (list of MLX array resource refs — runtime inputs)
+static std::vector<mlx::core::array>
+run_compiled(Expr &prog, const std::vector<mlx::core::array> &inputs) {
+  std::lock_guard<std::mutex> lk(s_mlx_compile_mutex);
+  auto outputs = prog.compiled_fn(inputs);
+  Worker *worker = g_current_worker;
+  if (worker != nullptr &&
+      std::find(prog.workers.begin(), prog.workers.end(), worker) ==
+          prog.workers.end()) {
+    enif_keep_resource(worker);
+    prog.workers.push_back(worker);
+  }
+  return outputs;
+}
+
+static std::vector<bool> decode_flags(ErlNifEnv *env, ERL_NIF_TERM list) {
+  std::vector<bool> flags;
+  ERL_NIF_TERM head;
+  ERL_NIF_TERM true_atom = enif_make_atom(env, "true");
+  while (enif_get_list_cell(env, list, &head, &list)) {
+    flags.push_back(enif_is_identical(head, true_atom));
+  }
+  return flags;
+}
+
+static std::vector<mlx::core::array>
+take_inputs(ErlNifEnv *env, ERL_NIF_TERM list, const std::vector<bool> &donate) {
+  std::vector<mlx::core::array> inputs;
+  ERL_NIF_TERM head;
+  size_t index = 0;
+  while (enif_get_list_cell(env, list, &head, &list)) {
+    TensorP tensor(env, head);
+    if (!tensor.is_valid())
+      throw std::runtime_error(tensor.error_message());
+    inputs.push_back(*tensor.data());
+    if (index < donate.size() && donate[index])
+      tensor.deallocate();
+    index++;
+  }
+  return inputs;
+}
+
+static std::vector<mlx::core::array>
+replayed_call(Expr &prog, std::vector<mlx::core::array> inputs,
+              const std::vector<bool> &donate, size_t limit) {
+  auto stream = mlx::core::default_stream(mlx::core::default_device());
+  if (stream.device != mlx::core::Device::gpu || prog.has_runtime_call)
+    return run_compiled(prog, inputs);
+
+  std::unique_lock<std::mutex> lk(prog.replay_mutex);
+  auto &state = prog.replays[stream.index];
+  if (!state.refusal.empty() && state.refused_limit != limit)
+    state.refusal.clear();
+  if (state.recording &&
+      mlx::core::metal::replayable(*state.recording, inputs)) {
+    auto recording = state.recording;
+    lk.unlock();
+    touch_recording(&prog, stream.index);
+    return mlx::core::metal::replay(recording, std::move(inputs), donate);
+  }
+  if (state.recording || !state.refusal.empty() || state.calls++ < 1) {
+    lk.unlock();
+    return run_compiled(prog, inputs);
+  }
+  lk.unlock();
+  mlx::core::eval(inputs);
+
+  auto result = mlx::core::metal::record(
+      [&prog](const std::vector<mlx::core::array> &in) {
+        return run_compiled(prog, in);
+      },
+      std::move(inputs), stream, limit);
+
+  lk.lock();
+  bool recorded = result.recording != nullptr;
+  size_t recorded_bytes = 0;
+  if (recorded) {
+    recorded_bytes = mlx::core::metal::recording_intermediate_bytes(*result.recording);
+    state.recording = std::move(result.recording);
+  } else {
+    state.refusal = result.refusal;
+    state.refused_limit = limit;
+  }
+  lk.unlock();
+  if (recorded)
+    admit_recording(&prog, stream.index, recorded_bytes);
+  return std::move(result.outputs);
+}
+
+ERL_NIF_TERM call_program(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) {
+  try {
+    Expr *prog;
+    if (!enif_get_resource(env, argv[0], resource_object<Expr>::type,
+                           reinterpret_cast<void **>(&prog)))
+      return nx::nif::error(env, "Invalid Expr resource");
+
+    auto donate = decode_flags(env, argv[2]);
+    ErlNifUInt64 replay_limit = 0;
+    bool limited = enif_get_uint64(env, argv[3], &replay_limit);
+    bool replay =
+        limited || enif_is_identical(argv[3], enif_make_atom(env, "true"));
+    auto inputs = take_inputs(env, argv[1], donate);
+    mlx::core::async_eval(inputs);
+
+    size_t limit = limited ? static_cast<size_t>(replay_limit) : 0;
+    auto outputs = replay ? replayed_call(*prog, std::move(inputs), donate, limit)
+                          : run_compiled(*prog, inputs);
+    inputs.clear();
+    mlx::core::async_eval(outputs);
+
+    if (prog->has_runtime_call) {
+      mlx::core::eval(outputs);
+      mlx::core::synchronize();
+    }
+
+    size_t n = static_cast<size_t>(prog->num_real_outputs);
+    std::vector<ERL_NIF_TERM> terms;
+    terms.reserve(n);
+    for (size_t i = 0; i < n; i++) {
+      terms.push_back(create_tensor_resource(env, outputs[i]));
+    }
+    ERL_NIF_TERM list =
+        enif_make_list_from_array(env, terms.data(), static_cast<unsigned>(n));
+    return nx::nif::ok(env, list);
+  }
+  CATCH()
+}
+
+ERL_NIF_TERM program_replay_status(ErlNifEnv *env, int argc,
+                                   const ERL_NIF_TERM argv[]) {
+  Expr *prog;
+  if (!enif_get_resource(env, argv[0], resource_object<Expr>::type,
+                         reinterpret_cast<void **>(&prog)))
+    return nx::nif::error(env, "Invalid Expr resource");
+
+  std::lock_guard<std::mutex> lk(prog->replay_mutex);
+  std::vector<ERL_NIF_TERM> entries;
+  for (auto &[stream, state] : prog->replays) {
+    ERL_NIF_TERM detail;
+    if (state.recording) {
+      detail = enif_make_tuple3(
+          env, enif_make_atom(env, "recorded"),
+          enif_make_uint64(env, mlx::core::metal::recording_dispatches(
+                                    *state.recording)),
+          enif_make_uint64(env, mlx::core::metal::recording_intermediate_bytes(
+                                    *state.recording)));
+    } else if (!state.refusal.empty()) {
+      ERL_NIF_TERM reason;
+      auto *bytes = enif_make_new_binary(env, state.refusal.size(), &reason);
+      std::memcpy(bytes, state.refusal.data(), state.refusal.size());
+      detail = enif_make_tuple2(env, enif_make_atom(env, "refused"), reason);
+    } else {
+      detail = enif_make_tuple2(env, enif_make_atom(env, "warming"),
+                                enif_make_int(env, state.calls));
+    }
+    entries.push_back(enif_make_tuple2(env, enif_make_int(env, stream), detail));
+  }
+  return nx::nif::ok(env, enif_make_list_from_array(
+                              env, entries.data(),
+                              static_cast<unsigned>(entries.size())));
+}
+
+ERL_NIF_TERM program_replay_kernels(ErlNifEnv *env, int argc,
+                                    const ERL_NIF_TERM argv[]) {
+  Expr *prog;
+  if (!enif_get_resource(env, argv[0], resource_object<Expr>::type,
+                         reinterpret_cast<void **>(&prog)))
+    return nx::nif::error(env, "Invalid Expr resource");
+
+  std::lock_guard<std::mutex> lk(prog->replay_mutex);
+  std::vector<ERL_NIF_TERM> entries;
+  for (auto &[stream, state] : prog->replays) {
+    if (!state.recording)
+      continue;
+    std::vector<ERL_NIF_TERM> kernels;
+    for (auto &[name, dispatches] :
+         mlx::core::metal::recording_kernels(*state.recording)) {
+      ERL_NIF_TERM term;
+      auto *bytes = enif_make_new_binary(env, name.size(), &term);
+      std::memcpy(bytes, name.data(), name.size());
+      kernels.push_back(
+          enif_make_tuple2(env, term, enif_make_uint64(env, dispatches)));
+    }
+    entries.push_back(enif_make_tuple2(
+        env, enif_make_int(env, stream),
+        enif_make_list_from_array(env, kernels.data(),
+                                  static_cast<unsigned>(kernels.size()))));
+  }
+  return nx::nif::ok(env, enif_make_list_from_array(
+                              env, entries.data(),
+                              static_cast<unsigned>(entries.size())));
+}
+
 ERL_NIF_TERM eval_program(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) {
   try {
     Expr *prog;
@@ -2469,11 +2863,7 @@ ERL_NIF_TERM eval_program(ErlNifEnv *env, int argc, const ERL_NIF_TERM argv[]) {
     // the compiled graph is built or replayed.
     mlx::core::eval(inputs);
 
-    std::vector<mlx::core::array> outputs;
-    {
-      std::lock_guard<std::mutex> lk(s_mlx_compile_mutex);
-      outputs = prog->compiled_fn(inputs);
-    }
+    std::vector<mlx::core::array> outputs = run_compiled(*prog, inputs);
 
     // A program containing an inlined `:runtime_call` node must be forced to
     // materialize now, while the caller pid this NIF call was dispatched

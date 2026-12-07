@@ -94,8 +94,8 @@ public:
   ~TensorP() {
     if (is_valid()) {
       // decrease reference count
-      if (refcount->fetch_sub(1) == 0) {
-        ptr->~array(); // Call MLX tensor destructor
+      if (refcount->fetch_sub(1) == 1) {
+        mlx::core::array released = std::move(*ptr);
       }
     }
   }

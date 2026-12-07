@@ -450,7 +450,8 @@ defmodule EMLX.Native.Expr do
     }
   end
 
-  defp expand_node(%T{data: %Nx.Defn.Expr{id: id, op: :constant, args: [number]}} = node, state) do
+  defp expand_node(%T{data: %Nx.Defn.Expr{op: :constant, args: [number]}} = node, state)
+       when is_number(number) do
     ref = make_ref()
 
     state = %{
@@ -458,19 +459,12 @@ defmodule EMLX.Native.Expr do
       | constants: [{ref, number, node.type} | state.constants]
     }
 
-    if node.shape == {} do
-      %{state | node_to_ref: Map.put(state.node_to_ref, id, ref)}
-    else
-      broadcast_ref = make_ref()
-      shape_list = Tuple.to_list(node.shape)
-      attrs = [length(shape_list) | shape_list] ++ [0]
+    place_constant(ref, node, state)
+  end
 
-      %{
-        state
-        | instructions: [{broadcast_ref, :broadcast, [ref], attrs} | state.instructions],
-          node_to_ref: Map.put(state.node_to_ref, id, broadcast_ref)
-      }
-    end
+  defp expand_node(%T{data: %Nx.Defn.Expr{op: :constant, args: [value]}} = node, state) do
+    {ref, state} = emit_capture(Nx.tensor(value, type: node.type, backend: EMLX.Backend), state)
+    place_constant(ref, node, state)
   end
 
   defp expand_node(
@@ -548,6 +542,29 @@ defmodule EMLX.Native.Expr do
           state
         )
     end
+  end
+
+  defp expand_node(
+         %T{
+           type: out_type,
+           data: %Nx.Defn.Expr{
+             id: id,
+             op: :metadata,
+             args: [
+               _inner,
+               %{
+                 __EMLX__: %{
+                   op: :gather_qmm,
+                   operands: [activation, weight | indices],
+                   attrs: attrs
+                 }
+               }
+             ]
+           }
+         },
+         state
+       ) do
+    expand_gather_qmm(id, out_type, activation, weight, indices, attrs, state)
   end
 
   defp expand_node(
@@ -1175,6 +1192,10 @@ defmodule EMLX.Native.Expr do
         {idx, _i}, {mask, statics, dyn_refs, st} when is_integer(idx) ->
           {mask, statics ++ [idx], dyn_refs, st}
 
+        {%T{data: %Nx.Defn.Expr{op: :constant, args: [idx]}}, _i}, {mask, statics, dyn_refs, st}
+        when is_integer(idx) ->
+          {mask, statics ++ [idx], dyn_refs, st}
+
         {%T{} = idx_tensor, i}, {mask, statics, dyn_refs, st} ->
           dyn_ref = Map.fetch!(st.node_to_ref, idx_tensor.data.id)
           {mask ||| 1 <<< i, statics ++ [0], dyn_refs ++ [dyn_ref], st}
@@ -1218,6 +1239,10 @@ defmodule EMLX.Native.Expr do
     {dynamic_mask, static_vals, dyn_operand_refs, state} =
       Enum.reduce(Enum.with_index(start_indices), {0, [], [], state}, fn
         {idx, _i}, {mask, statics, dyn_refs, st} when is_integer(idx) ->
+          {mask, statics ++ [idx], dyn_refs, st}
+
+        {%T{data: %Nx.Defn.Expr{op: :constant, args: [idx]}}, _i}, {mask, statics, dyn_refs, st}
+        when is_integer(idx) ->
           {mask, statics ++ [idx], dyn_refs, st}
 
         {%T{} = idx_tensor, i}, {mask, statics, dyn_refs, st} ->
@@ -1688,6 +1713,31 @@ defmodule EMLX.Native.Expr do
 
     {result_ref, state} = emit_cast_if_needed(ref, {:f, 32}, out_type, state)
     %{state | node_to_ref: Map.put(state.node_to_ref, id, result_ref)}
+  end
+
+  defp expand_node(
+         %T{
+           data: %Nx.Defn.Expr{
+             id: id,
+             op: :block,
+             args: [%Nx.Block.TopK{k: k}, [tensor], _default, _fun]
+           }
+         },
+         state
+       ) do
+    tensor_ref = Map.fetch!(state.node_to_ref, tensor.data.id)
+    values_ref = make_ref()
+    indices_ref = make_ref()
+    axis = tuple_size(tensor.shape) - 1
+
+    state = %{
+      state
+      | instructions: [
+          {[values_ref, indices_ref], :top_k, [tensor_ref], [axis, k]} | state.instructions
+        ]
+    }
+
+    %{state | node_to_ref: Map.put(state.node_to_ref, id, [values_ref, indices_ref])}
   end
 
   defp expand_node(
@@ -2305,6 +2355,7 @@ defmodule EMLX.Native.Expr do
   def native_lowerable_block?(%Nx.Block.LogicalNot{}, _in_args), do: true
   def native_lowerable_block?(%Nx.Block.Take{}, _in_args), do: true
   def native_lowerable_block?(%Nx.Block.TakeAlongAxis{}, _in_args), do: true
+  def native_lowerable_block?(%Nx.Block.TopK{}, _in_args), do: true
   def native_lowerable_block?(%Nx.Block.FFT2{}, _in_args), do: true
   def native_lowerable_block?(%Nx.Block.IFFT2{}, _in_args), do: true
   def native_lowerable_block?(%Nx.Block.LinAlg.Cholesky{}, _in_args), do: true
@@ -2428,9 +2479,67 @@ defmodule EMLX.Native.Expr do
     %{state | node_to_ref: Map.put(state.node_to_ref, id, result_ref)}
   end
 
+  defp expand_gather_qmm(id, out_type, activation, weight, indices, attrs, state) do
+    refs =
+      Enum.map([activation, weight | indices], &Map.fetch!(state.node_to_ref, &1.data.id))
+
+    cfg = quantized_param_config(weight, state.quant_signature, state.stable_positions)
+    {opcode, operands, op_attrs, state} = gather_instruction(cfg, refs, attrs, state)
+    gather_ref = make_ref()
+
+    state = %{
+      state
+      | instructions: [{gather_ref, opcode, operands, op_attrs} | state.instructions]
+    }
+
+    {result_ref, state} = emit_cast_to(gather_ref, out_type, state)
+    %{state | node_to_ref: Map.put(state.node_to_ref, id, result_ref)}
+  end
+
+  defp gather_instruction(nil, refs, [sorted, has_lhs], state),
+    do: {:gather_mm_transposed, refs, [has_lhs, sorted], state}
+
+  defp gather_instruction(
+         cfg,
+         [activation_ref, weight_ref | index_refs],
+         [sorted, has_lhs],
+         state
+       ) do
+    {scales_ref, state} = emit_capture(cfg.scales, state)
+
+    {bias_refs, state} =
+      if cfg.biases do
+        {biases_ref, state} = emit_capture(cfg.biases, state)
+        {[biases_ref], state}
+      else
+        {[], state}
+      end
+
+    operands = [activation_ref, weight_ref, scales_ref] ++ bias_refs ++ index_refs
+    has_bias = if cfg.biases, do: 1, else: 0
+    attrs = [cfg.group_size, cfg.bits, String.to_atom(cfg.mode), has_bias, has_lhs, sorted]
+    {:gather_qmm, operands, attrs, state}
+  end
+
   defp emit_capture(%Nx.Tensor{} = tensor, state) do
     ref = make_ref()
     {ref, %{state | captures: [{ref, tensor} | state.captures]}}
+  end
+
+  defp place_constant(ref, %T{data: %Nx.Defn.Expr{id: id}} = node, state) do
+    if node.shape == {} do
+      %{state | node_to_ref: Map.put(state.node_to_ref, id, ref)}
+    else
+      broadcast_ref = make_ref()
+      shape_list = Tuple.to_list(node.shape)
+      attrs = [length(shape_list) | shape_list] ++ [0]
+
+      %{
+        state
+        | instructions: [{broadcast_ref, :broadcast, [ref], attrs} | state.instructions],
+          node_to_ref: Map.put(state.node_to_ref, id, broadcast_ref)
+      }
+    end
   end
 
   # ── indexing helpers ──────────────────────────────────────────────────────
@@ -2438,21 +2547,7 @@ defmodule EMLX.Native.Expr do
   defp expand_indexed_node(id, op, out_type, target, indices, updates, opts, state) do
     ref = make_ref()
     axes = opts[:axes] || Nx.axes(target)
-    num_axes = elem(indices.shape, tuple_size(indices.shape) - 1)
-
-    # Mirror EMLX.Backend.indexed_op: compute reshape of updates.
-    insert_index =
-      axes
-      |> Enum.scan(&(&1 - &2))
-      |> Enum.find_index(&(&1 > 1))
-      |> then(&(&1 || num_axes))
-
-    [num_updates | updates_inner_shape] = Tuple.to_list(updates.shape)
-
-    updates_shape =
-      [num_updates | List.duplicate(1, num_axes)]
-      |> List.insert_at(insert_index + 1, updates_inner_shape)
-      |> List.flatten()
+    updates_shape = EMLX.Backend.indexed_updates_shape(target.shape, axes, updates.shape)
 
     target_ref0 = Map.fetch!(state.node_to_ref, target.data.id)
     indices_ref = Map.fetch!(state.node_to_ref, indices.data.id)
@@ -3158,6 +3253,15 @@ defmodule EMLX.Native.Expr do
           |> maybe_put_stable_position(right, stable)
 
         {positions, stable}
+
+      %T{
+        data: %Nx.Defn.Expr{
+          op: :metadata,
+          args: [_inner, %{__EMLX__: %{op: :gather_qmm, operands: [_activation, weight | _]}}]
+        }
+      },
+      {positions, stable} ->
+        {maybe_put_stable_position(positions, weight, stable), stable}
 
       %T{data: %Nx.Defn.Expr{op: :while, args: [initial, arg, condition, body]}},
       {positions, stable} ->

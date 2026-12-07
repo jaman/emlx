@@ -1,4 +1,5 @@
 #include "emlx_nif_shared.hpp"
+#include "emlx/kernels.hpp"
 
 // mlx::fast ops — single fused Metal shaders
 // ============================================================================
@@ -162,6 +163,21 @@ mlx::core::array fast_layer_norm_no_bias_impl(ErlNifEnv *env, TensorArg x,
   return fast::layer_norm(*x, *weight, std::nullopt, (float)eps, device);
 }
 FINE_ASYNC_NIF(fast_layer_norm_no_bias)
+
+mlx::core::array fast_group_norm_impl(ErlNifEnv *env, TensorArg x,
+                                      TensorArg weight, TensorArg bias,
+                                      int groups, double eps,
+                                      mlx::core::Device device) {
+  return emlx::kernels::group_norm(*x, *weight, *bias, groups, (float)eps,
+                                   device);
+}
+FINE_ASYNC_NIF(fast_group_norm)
+
+mlx::core::array fast_nearest_upsample_2x_impl(ErlNifEnv *env, TensorArg x,
+                                               mlx::core::Device device) {
+  return emlx::kernels::nearest_upsample_2x(*x, device);
+}
+FINE_ASYNC_NIF(fast_nearest_upsample_2x)
 
 // fast_rope_ids — fused RoPE with per-batch offset array (position_ids)
 // Calls the array-offset overload of mlx::fast::rope.

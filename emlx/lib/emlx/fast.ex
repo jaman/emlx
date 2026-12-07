@@ -44,6 +44,8 @@ defmodule EMLX.Fast do
   - `rms_norm/3` — fused RMS normalisation
   - `layer_norm/4` — fused layer normalisation (with bias)
   - `layer_norm/3` — fused layer normalisation (weight-only, no bias)
+  - `group_norm/5` — group normalisation of channels-last input, statistics in f32
+  - `nearest_upsample_2x/1` — nearest-neighbour 2x upsampling of `{batch, height, width, channels}`
   - `rope/6` — fused RoPE with scalar integer offset
   - `rope_with_positions/6` — fused RoPE accepting a `position_ids` tensor
   - `rope_with_freqs/6` — fused RoPE with precomputed inv-frequency tensor (for `:llama3` scaling)
@@ -299,6 +301,130 @@ defmodule EMLX.Fast do
   end
 
   @doc """
+  Group normalization of channels-last input.
+
+  - `x`      — `{batch, ..., channels}` float tensor.
+  - `weight` — `{channels}` scale vector (gamma), any float type.
+  - `bias`   — `{channels}` bias vector (beta), any float type.
+  - `groups` — number of groups; `channels` must be a multiple of it.
+  - `eps`    — added to the variance before the square root.
+
+  The channels form `groups` consecutive groups, each normalized over every
+  position of its batch entry, as `Axon.Layers.group_norm/4` with
+  `channel_index: -1`. On the GPU, Metal kernels compute each group's mean
+  and variance in one read of `x`, in f32 for every input type, so f16 and
+  bf16 inputs need no cast. The normalization itself is elementwise MLX
+  operations, which a compiled function fuses with neighbouring elementwise
+  operations (such as a following SiLU). Output shape and type match `x`.
+  On the CPU device the same result is computed with MLX operations.
+  """
+  deftransform group_norm(x, weight, bias, groups, eps) do
+    if traced?([x, weight, bias]) do
+      fused =
+        emlx_metadata(
+          Nx.runtime_call(
+            Nx.to_template(x),
+            {x, weight, bias},
+            [groups: groups, eps: eps],
+            &group_norm_callback/2
+          ),
+          :fast_group_norm,
+          [x, weight, bias],
+          [groups, NativeExpr.f64_bits(eps)]
+        )
+
+      with_reference_grad(fused, [x, weight, bias], fn x, weight, bias ->
+        group_norm_reference(x, weight, bias, groups, eps)
+      end)
+    else
+      group_norm_callback({x, weight, bias}, groups: groups, eps: eps)
+    end
+  end
+
+  defp group_norm_reference(x, weight, bias, groups, eps) do
+    shape = Nx.shape(x)
+    batch = elem(shape, 0)
+    channels = elem(shape, tuple_size(shape) - 1)
+    grouped = x |> Nx.as_type(:f32) |> Nx.reshape({batch, :auto, groups, div(channels, groups)})
+    mean = Nx.mean(grouped, axes: [1, 3], keep_axes: true)
+    centered = Nx.subtract(grouped, mean)
+    variance = Nx.mean(Nx.multiply(centered, centered), axes: [1, 3], keep_axes: true)
+
+    centered
+    |> Nx.multiply(Nx.rsqrt(Nx.add(variance, eps)))
+    |> Nx.reshape(shape)
+    |> Nx.multiply(Nx.as_type(weight, :f32))
+    |> Nx.add(Nx.as_type(bias, :f32))
+    |> Nx.as_type(Nx.type(x))
+  end
+
+  @doc false
+  def group_norm_callback({%Nx.Tensor{} = x, %Nx.Tensor{} = weight, %Nx.Tensor{} = bias}, opts) do
+    result_ref =
+      EMLX.fast_group_norm(
+        EMLX.Backend.from_nx(x),
+        EMLX.Backend.from_nx(weight),
+        EMLX.Backend.from_nx(bias),
+        opts[:groups],
+        opts[:eps]
+      )
+
+    assert_no_nan_inf!(result_ref, :group_norm)
+    EMLX.Backend.to_nx(result_ref)
+  end
+
+  @doc """
+  Nearest-neighbour 2x upsampling of a `{batch, height, width, channels}`
+  tensor in one Metal pass.
+
+  Returns `{batch, 2 * height, 2 * width, channels}` of the same type, every
+  input pixel repeated over a 2 x 2 block. On the CPU device the same result
+  is computed with MLX operations.
+  """
+  deftransform nearest_upsample_2x(x) do
+    if traced?([x]) do
+      fused =
+        emlx_metadata(
+          Nx.runtime_call(
+            nearest_upsample_2x_template(x),
+            x,
+            [],
+            &nearest_upsample_2x_callback/2
+          ),
+          :fast_nearest_upsample_2x,
+          [x],
+          []
+        )
+
+      with_reference_grad(fused, [x], &nearest_upsample_2x_reference/1)
+    else
+      nearest_upsample_2x_callback(x, [])
+    end
+  end
+
+  defp nearest_upsample_2x_template(x) do
+    {batch, height, width, channels} = Nx.shape(x)
+    Nx.template({batch, height * 2, width * 2, channels}, Nx.type(x))
+  end
+
+  defp nearest_upsample_2x_reference(x) do
+    {batch, height, width, channels} = Nx.shape(x)
+
+    x
+    |> Nx.reshape({batch, height, 1, width, 1, channels})
+    |> Nx.broadcast({batch, height, 2, width, 2, channels})
+    |> Nx.reshape({batch, height * 2, width * 2, channels})
+  end
+
+  @doc false
+  def nearest_upsample_2x_callback(%Nx.Tensor{} = x, _opts) do
+    x
+    |> EMLX.Backend.from_nx()
+    |> EMLX.fast_nearest_upsample_2x()
+    |> EMLX.Backend.to_nx()
+  end
+
+  @doc """
   Causal SDPA with the key_mask check delegated to the C++ NIF (eager) or
   folded directly into the compiled graph (traced).
 
@@ -457,6 +583,153 @@ defmodule EMLX.Fast do
 
     dtype = Nx.type(q)
     if Nx.type(out) != dtype, do: Nx.as_type(out, dtype), else: out
+  end
+
+  @doc """
+  The gated delta rule of Gated DeltaNet layers over `length` tokens, as
+  one Metal kernel on the GPU (each head's state stays on chip across the
+  tokens) and a composite of MLX ops elsewhere.
+
+    * `q`, `k` - `{batch, length, heads, key_dim}`, normalized, the
+      queries scaled
+    * `v` - `{batch, length, heads, value_dim}`
+    * `g` - `{batch, length, heads}`, each token's log decay
+    * `beta` - `{batch, length, heads}`, each token's write strength
+    * `state` - `{batch, heads, key_dim, value_dim}`
+
+  Per token the state decays by `exp(g)`, the value it recalls for `k` is
+  moved `beta` of the way to `v`, and the output reads it with `q`.
+  Returns `{output, state}` (`:f32`), the output `{batch, length, heads,
+  value_dim}`; with `keep_steps: true`, `{output, state, states}`,
+  `states` `{batch, length, heads, key_dim, value_dim}` the state after
+  each token.
+  """
+  deftransform gated_delta(q, k, v, g, beta, state, opts \\ []) do
+    keep_steps = Keyword.get(opts, :keep_steps, false)
+    args = {q, k, v, g, beta, state}
+
+    if traced?([q, k, v, g, beta, state]) do
+      {batch, length, heads, key_dim} = Nx.shape(q)
+      value_dim = elem(Nx.shape(v), 3)
+      output = Nx.template({batch, length, heads, value_dim}, :f32)
+      final = Nx.template({batch, heads, key_dim, value_dim}, :f32)
+      steps = Nx.template({batch, length, heads, key_dim, value_dim}, :f32)
+      templates = if keep_steps, do: {output, final, steps}, else: {output, final}
+
+      Nx.runtime_call(
+        templates,
+        args,
+        [
+          keep_steps: keep_steps,
+          __emlx_native_multi_op__: {:gated_delta, [if(keep_steps, do: 1, else: 0)]}
+        ],
+        &gated_delta_callback/2
+      )
+    else
+      gated_delta_callback(args, keep_steps: keep_steps)
+    end
+  end
+
+  @doc false
+  def gated_delta_callback({q, k, v, g, beta, state}, opts) do
+    length = Nx.axis_size(q, 1)
+
+    token = fn tensor, t ->
+      tensor |> Nx.slice_along_axis(t, 1, axis: 1) |> Nx.squeeze(axes: [1])
+    end
+
+    {reads, {memory, states}} =
+      Enum.map_reduce(0..(length - 1), {Nx.as_type(state, :f32), []}, fn t, {memory, states} ->
+        keys = token.(k, t) |> Nx.as_type(:f32) |> Nx.new_axis(-1)
+        decay = token.(g, t) |> Nx.as_type(:f32) |> Nx.exp() |> Nx.new_axis(-1) |> Nx.new_axis(-1)
+        memory = Nx.multiply(memory, decay)
+        recalled = Nx.sum(Nx.multiply(memory, keys), axes: [2])
+
+        delta =
+          token.(v, t)
+          |> Nx.as_type(:f32)
+          |> Nx.subtract(recalled)
+          |> Nx.multiply(token.(beta, t) |> Nx.as_type(:f32) |> Nx.new_axis(-1))
+
+        memory = Nx.add(memory, Nx.multiply(keys, Nx.new_axis(delta, 2)))
+        queries = token.(q, t) |> Nx.as_type(:f32) |> Nx.new_axis(-1)
+        {Nx.sum(Nx.multiply(memory, queries), axes: [2]), {memory, [memory | states]}}
+      end)
+
+    output = Nx.stack(reads, axis: 1)
+
+    if opts[:keep_steps],
+      do: {output, memory, states |> Enum.reverse() |> Nx.stack(axis: 1)},
+      else: {output, memory}
+  end
+
+  @doc """
+  `gated_delta/7` from a Gated DeltaNet layer's projections, which it
+  prepares in the same kernel:
+
+    * `q`, `k` - `{batch, length, key_heads, key_dim}`, not normalized;
+      value head `h` reads key head `div(h, div(heads, key_heads))`
+    * `v` - `{batch, length, heads, value_dim}`
+    * `a`, `b` - `{batch, length, heads}`, the decay and write strength
+      projections
+    * `decay_rate`, `dt_bias` - `{heads}`
+    * `state` - `{batch, heads, key_dim, value_dim}`
+
+  `q` and `k` are L2-normalized over `key_dim` (`x * rsqrt(sum(x²) +
+  1.0e-6)`), the queries then multiplied by `key_dim ** -0.5`; `beta =
+  sigmoid(b)` and `g = decay_rate * softplus(a + dt_bias)`, softplus
+  taken as its input above 20. Returns what `gated_delta/7` returns, and
+  takes its `:keep_steps`.
+  """
+  deftransform gated_delta_projections(q, k, v, a, b, decay_rate, dt_bias, state, opts \\ []) do
+    keep_steps = Keyword.get(opts, :keep_steps, false)
+    args = {q, k, v, a, b, decay_rate, dt_bias, state}
+
+    if traced?(Tuple.to_list(args)) do
+      {batch, length, _key_heads, key_dim} = Nx.shape(q)
+      {^batch, ^length, heads, value_dim} = Nx.shape(v)
+      output = Nx.template({batch, length, heads, value_dim}, :f32)
+      final = Nx.template({batch, heads, key_dim, value_dim}, :f32)
+      steps = Nx.template({batch, length, heads, key_dim, value_dim}, :f32)
+      templates = if keep_steps, do: {output, final, steps}, else: {output, final}
+
+      Nx.runtime_call(
+        templates,
+        args,
+        [
+          keep_steps: keep_steps,
+          __emlx_native_multi_op__: {:gated_delta_projections, [if(keep_steps, do: 1, else: 0)]}
+        ],
+        &gated_delta_projections_callback/2
+      )
+    else
+      gated_delta_projections_callback(args, keep_steps: keep_steps)
+    end
+  end
+
+  @doc false
+  def gated_delta_projections_callback({q, k, v, a, b, decay_rate, dt_bias, state}, opts) do
+    repeats = div(Nx.axis_size(v, 2), Nx.axis_size(q, 2))
+    key_dim = Nx.axis_size(q, 3)
+
+    normalized = fn tensor ->
+      tensor = Nx.as_type(tensor, :f32)
+      squares = tensor |> Nx.multiply(tensor) |> Nx.sum(axes: [-1], keep_axes: true)
+      {batch, length, key_heads, size} = Nx.shape(tensor)
+
+      tensor
+      |> Nx.multiply(Nx.rsqrt(Nx.add(squares, 1.0e-6)))
+      |> Nx.new_axis(3)
+      |> Nx.broadcast({batch, length, key_heads, repeats, size})
+      |> Nx.reshape({batch, length, key_heads * repeats, size})
+    end
+
+    shifted = Nx.add(Nx.as_type(a, :f32), Nx.as_type(dt_bias, :f32))
+    softplus = Nx.select(Nx.greater(shifted, 20), shifted, Nx.log1p(Nx.exp(shifted)))
+    g = Nx.multiply(Nx.as_type(decay_rate, :f32), softplus)
+    beta = b |> Nx.as_type(:f32) |> Nx.sigmoid()
+    query = Nx.multiply(normalized.(q), :math.pow(key_dim, -0.5))
+    gated_delta_callback({query, normalized.(k), v, g, beta, state}, opts)
   end
 
   # ── Fused decode-time KV-cache update + SDPA ────────────────────────────────

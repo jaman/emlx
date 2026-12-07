@@ -74,6 +74,10 @@ defmodule EMLX.NIF do
     :erlang.nif_error(:nif_not_loaded)
   end
 
+  def set_memory_ceiling(_ceiling) do
+    :erlang.nif_error(:nif_not_loaded)
+  end
+
   def metal_start_capture(_path) do
     :erlang.nif_error(:nif_not_loaded)
   end
@@ -131,6 +135,18 @@ defmodule EMLX.NIF do
   # Worker-routed (argv[0] = worker). Returns a list of output MLX array refs.
   # Arity = 1 (worker) + 2 = 3 registered.
   def eval_program(_worker, _program_ref, _input_refs) do
+    :erlang.nif_error(:nif_not_loaded)
+  end
+
+  def call_program(_worker, _program_ref, _input_refs, _donate, _replay) do
+    :erlang.nif_error(:nif_not_loaded)
+  end
+
+  def program_replay_status(_program_ref) do
+    :erlang.nif_error(:nif_not_loaded)
+  end
+
+  def program_replay_kernels(_program_ref) do
     :erlang.nif_error(:nif_not_loaded)
   end
 

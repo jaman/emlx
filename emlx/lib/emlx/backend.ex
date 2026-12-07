@@ -368,6 +368,29 @@ defmodule EMLX.Backend do
     end)
   end
 
+  @doc """
+  Reads the `size` bytes at `offset` of the file at `path` straight into a
+  new MLX array shaped and typed as `out`, on the device of
+  `backend_options` (as `from_binary/3` takes them), without copying them
+  through a binary. Returns `{:ok, tensor}`, or `:error` when MLX stores
+  `out`'s type differently (such as `{:f, 8}`), for the caller to read
+  the bytes and use `from_binary/3`. Raises when the file cannot be read.
+  """
+  @spec from_file(T.t(), Path.t(), non_neg_integer(), non_neg_integer(), keyword()) ::
+          {:ok, T.t()} | :error
+  def from_file(%T{type: type, shape: shape} = out, path, offset, size, backend_options) do
+    mlx_type = to_mlx_type(type)
+
+    if to_nx_type(mlx_type) == type do
+      path
+      |> EMLX.from_file(offset, size, shape, mlx_type, device_option(backend_options))
+      |> to_nx(out)
+      |> then(&{:ok, &1})
+    else
+      :error
+    end
+  end
+
   @impl true
   def from_binary(%T{type: type, shape: shape} = out, binary, backend_options) do
     binary
@@ -1972,6 +1995,22 @@ defmodule EMLX.Backend do
     indexed_op(:scatter, out, target, indices, updates, opts)
   end
 
+  @doc false
+  def indexed_updates_shape(target_shape, axes, updates_shape) do
+    [num_updates | inner] = Tuple.to_list(updates_shape)
+
+    {slice, []} =
+      target_shape
+      |> Tuple.to_list()
+      |> Enum.with_index()
+      |> Enum.map_reduce(inner, fn
+        {_dim, axis}, rest when is_list(rest) ->
+          if axis in axes, do: {1, rest}, else: {hd(rest), tl(rest)}
+      end)
+
+    [num_updates | slice]
+  end
+
   defp indexed_op(nif_op, out, target, indices, updates, opts) do
     axes = opts[:axes] || Nx.axes(target)
 
@@ -1990,19 +2029,7 @@ defmodule EMLX.Backend do
         ref
       end)
 
-    insert_index =
-      axes
-      |> Enum.scan(&(&1 - &2))
-      |> Enum.find_index(&(&1 > 1))
-      |> then(&(&1 || num_axes))
-
-    [num_updates | updates_inner_shape] = Tuple.to_list(updates.shape)
-
-    updates_shape =
-      [num_updates | List.duplicate(1, num_axes)]
-      |> List.insert_at(insert_index + 1, updates_inner_shape)
-      |> List.flatten()
-      |> List.to_tuple()
+    updates_shape = indexed_updates_shape(target.shape, axes, updates.shape) |> List.to_tuple()
 
     updates_mx = from_nx(updates) |> EMLX.reshape(updates_shape)
 
@@ -2168,7 +2195,7 @@ defmodule EMLX.Backend do
   def block(%Nx.Block.AllClose{atol: atol, rtol: rtol, equal_nan: equal_nan}, out, [a, b], _fun) do
     a
     |> from_nx()
-    |> EMLX.allclose(from_nx(b), atol || 1.0e-4, rtol || 1.0e-8, equal_nan == true)
+    |> EMLX.allclose(from_nx(b), rtol, atol, equal_nan == true)
     |> to_nx(out)
   end
 

@@ -53,6 +53,15 @@ defmodule EMLX.CompileCache do
     GenServer.call(server, {:put, key, fun})
   end
 
+  @doc """
+  Removes every cached closure and garbage-collects the cache process
+  before returning, so that nothing a closure captured stays referenced
+  by the cache.
+  """
+  def clear(server \\ __MODULE__) do
+    GenServer.call(server, :clear)
+  end
+
   @impl true
   def handle_call({:fetch, key}, _from, %{table: table} = state) do
     reply =
@@ -69,6 +78,12 @@ defmodule EMLX.CompileCache do
     :ets.insert(state.table, {key, fun, System.monotonic_time(:millisecond), index})
     evict_overflow(state.table, current_max_items(state), index)
     {:reply, fun, %{state | counter: index}}
+  end
+
+  def handle_call(:clear, _from, %{table: table} = state) do
+    :ets.delete_all_objects(table)
+    :erlang.garbage_collect()
+    {:reply, :ok, state}
   end
 
   @impl true

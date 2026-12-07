@@ -9,9 +9,13 @@
 
 #include "emlx_nif_shared.hpp"
 #include "emlx/plugin/registry.hpp"
+#include "mlx/backend/metal/recording.h"
+#include <mutex>
+#include <unordered_map>
 #include <variant>
 
 namespace emlx {
+class Worker;
 namespace native {
 
 // ── Program wire types ────────────────────────────────────────────────────
@@ -134,6 +138,17 @@ struct Expr {
   // emlx::native::Program::num_real_outputs.
   int num_real_outputs = 0;
   emlx::function compiled_fn;
+  std::vector<emlx::Worker *> workers;
+
+  /** Recording progress of this program on one GPU stream. */
+  struct ReplayState {
+    int calls = 0;
+    std::shared_ptr<mlx::core::metal::Recording> recording;
+    std::string refusal;
+    size_t refused_limit = 0;
+  };
+  std::mutex replay_mutex;
+  std::unordered_map<int, ReplayState> replays;
 
   ~Expr();
 };
@@ -148,6 +163,12 @@ ERL_NIF_TERM compile_program_async(ErlNifEnv *env, int argc,
                                    const ERL_NIF_TERM argv[]);
 ERL_NIF_TERM eval_program(ErlNifEnv *env, int argc,
                           const ERL_NIF_TERM argv[]);
+ERL_NIF_TERM call_program(ErlNifEnv *env, int argc,
+                          const ERL_NIF_TERM argv[]);
+ERL_NIF_TERM program_replay_status(ErlNifEnv *env, int argc,
+                                   const ERL_NIF_TERM argv[]);
+ERL_NIF_TERM program_replay_kernels(ErlNifEnv *env, int argc,
+                                    const ERL_NIF_TERM argv[]);
 
 } // namespace native
 } // namespace emlx

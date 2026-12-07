@@ -367,12 +367,28 @@ defmodule EMLX.Quantization do
 
     out = Nx.template(out_shape, out_type)
 
-    Nx.runtime_call(
-      out,
-      {activation, qw, rhs_indices},
-      opts,
-      &__MODULE__.gather_quantized_matmul_callback/2
-    )
+    called =
+      Nx.runtime_call(
+        out,
+        {activation, qw, rhs_indices},
+        opts,
+        &__MODULE__.gather_quantized_matmul_callback/2
+      )
+
+    if match?(%Nx.Tensor{data: %Nx.Defn.Expr{}}, qw) do
+      lhs = List.wrap(opts[:lhs_indices])
+      attrs = [if(opts[:sorted_indices], do: 1, else: 0), length(lhs)]
+
+      Nx.Defn.Expr.metadata(called, %{
+        __EMLX__: %{
+          op: :gather_qmm,
+          operands: [activation, qw | lhs] ++ [rhs_indices],
+          attrs: attrs
+        }
+      })
+    else
+      called
+    end
   end
 
   @doc false
